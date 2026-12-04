@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mvdmanish4/pq-inventory/internal/asset"
 	"github.com/mvdmanish4/pq-inventory/internal/connector"
 	"github.com/mvdmanish4/pq-inventory/internal/packages"
 	"github.com/mvdmanish4/pq-inventory/internal/report"
@@ -543,6 +544,26 @@ func TestWhoFixesIt(t *testing.T) {
 	mustContain(t, body, "you can fix", "provider</a>", "fixed_by=provider", "Provider: Example Host")
 	_, body = get(t, h, "/findings/"+url.PathEscape(a.ID))
 	mustContain(t, body, "Who fixes it", "You cannot change this yourself")
+}
+
+func TestFixedBy(t *testing.T) {
+	cert := func(src asset.Source, typ string) asset.CryptoAsset {
+		return asset.CryptoAsset{Source: src, Usage: asset.UsageCertificate, Attributes: map[string]string{"type": typ}}
+	}
+	for _, c := range []struct {
+		name          string
+		a             asset.CryptoAsset
+		who, provider string
+	}{
+		{"google-managed certificate", cert(asset.SourceGCP, "MANAGED"), "provider", "Google Cloud"},
+		{"self-managed certificate", cert(asset.SourceGCP, "SELF_MANAGED"), "you", ""},
+		{"MANAGED from another source", cert(asset.SourceRepo, "MANAGED"), "you", ""},
+		{"managed TLS platform", asset.CryptoAsset{Attributes: map[string]string{"tls_managed_by": "Example Host"}}, "provider", "Example Host"},
+	} {
+		if who, p := fixedBy(c.a); who != c.who || p != c.provider {
+			t.Errorf("%s: got %s/%q, want %s/%q", c.name, who, p, c.who, c.provider)
+		}
+	}
 }
 
 func TestPolicies(t *testing.T) {

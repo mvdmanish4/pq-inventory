@@ -216,11 +216,17 @@ var ruleTitles = sync.OnceValue(func() map[string]string {
 })
 
 // fixedBy says whether the owner can change the cryptography themselves or
-// a provider controls it: TLS terminated by a managed platform, and
-// certificate authorities' intermediate and root certificates.
+// a provider controls it: TLS terminated by a managed platform, Google-managed
+// certificates, and certificate authorities' intermediate and root
+// certificates.
 func fixedBy(a asset.CryptoAsset) (string, string) {
 	if p := a.Attributes["tls_managed_by"]; p != "" {
 		return "provider", p
+	}
+	// Google picks the key type of a managed certificate; the same match as
+	// the gcp-managed-certificate recipe, whose action is cannot-fix-yet.
+	if a.Usage == asset.UsageCertificate && a.Source == asset.SourceGCP && a.Attributes["type"] == "MANAGED" {
+		return "provider", "Google Cloud"
 	}
 	if a.Usage == asset.UsageCertificate && a.Source == asset.SourceExternal {
 		switch a.Attributes["chain_position"] {
