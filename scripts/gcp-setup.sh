@@ -18,7 +18,8 @@
 # It creates no keys and grants no role that can change or read your data.
 # Options (environment): MEMBER=user:you@example.com (who may use the reader;
 # MEMBER=none when the reader is attached to a VM or Cloud Run service),
-# DETAIL_ROLES="" to skip the two optional roles.
+# DETAIL_ROLES="" to skip the two optional roles, SKIP_CHECK=1 to skip the
+# permission check that runs before anything is changed.
 set -euo pipefail
 
 SCOPE="${1:?usage: gcp-setup.sh projects/PROJECT_ID|folders/NUMBER|organizations/NUMBER [READER_PROJECT]}"
@@ -46,6 +47,57 @@ SCOPE_ROLES=(roles/cloudasset.viewer ${DETAIL_ROLES-roles/compute.viewer roles/c
 QUOTA_ROLE=roles/serviceusage.serviceUsageConsumer
 
 echo "== scope $SCOPE, reader $SA"
+
+# Check every permission the steps below need before changing anything, so a
+# missing role stops the script here instead of leaving the setup half done.
+MISSING=""
+# lacking RESOURCE PERMISSION...: add the permissions the caller lacks on
+# RESOURCE to MISSING; fail if Google cannot be asked. The token goes to
+# curl on stdin, not on its command line, where other users could see it.
+lacking() {
+  local res="$1" body="" granted p
+  shift
+  for p in "$@"; do body="$body\"$p\","; done
+  granted=$(printf 'Authorization: Bearer %s\n' "$TOKEN" |
+    curl -fsS -X POST "https://cloudresourcemanager.googleapis.com/v3/${res}:testIamPermissions" \
+      -H @- -H "Content-Type: application/json" -d "{\"permissions\":[${body%,}]}") || return 1
+  for p in "$@"; do
+    case "$granted" in *"\"$p\""*) ;; *) MISSING="$MISSING
+   $p on $res" ;; esac
+  done
+}
+
+if [ "${SKIP_CHECK:-}" != 1 ]; then
+  echo "== 0. check your permissions"
+  case "$KIND" in
+    projects)      SCOPE_SET=resourcemanager.projects.setIamPolicy ;;
+    organizations) SCOPE_SET=resourcemanager.organizations.setIamPolicy ;;
+    *)             SCOPE_SET=resourcemanager.folders.setIamPolicy ;;
+  esac
+  READER_NEEDS=serviceusage.services.enable
+  [ "$SCOPE" = "projects/$READER_PROJECT" ] || READER_NEEDS="$READER_NEEDS resourcemanager.projects.setIamPolicy"
+  gcloud iam service-accounts describe "$SA" --project "$READER_PROJECT" >/dev/null 2>&1 ||
+    READER_NEEDS="$READER_NEEDS iam.serviceAccounts.create"
+  [ "$MEMBER" = none ] || READER_NEEDS="$READER_NEEDS iam.serviceAccounts.setIamPolicy"
+
+  CHECKED=yes
+  TOKEN=$(gcloud auth print-access-token 2>/dev/null) || CHECKED=no
+  if [ "$CHECKED" = yes ]; then
+    lacking "$SCOPE" "$SCOPE_SET" || CHECKED=no
+    # shellcheck disable=SC2086  # a list of permissions
+    lacking "projects/$READER_PROJECT" $READER_NEEDS || CHECKED=no
+  fi
+  if [ -n "$MISSING" ]; then
+    echo "Nothing was changed. $(gcloud config get-value account 2>/dev/null) lacks:$MISSING" >&2
+    echo "Ask an owner of $SCOPE to run this script, or to grant you those permissions." >&2
+    exit 1
+  fi
+  if [ "$CHECKED" = yes ]; then
+    echo "   ok"
+  else
+    echo "   could not check them all; continuing (SKIP_CHECK=1 skips this step)" >&2
+  fi
+fi
 
 echo "== 1. enable APIs in $READER_PROJECT"
 gcloud services enable cloudasset.googleapis.com iamcredentials.googleapis.com --project "$READER_PROJECT" --quiet
