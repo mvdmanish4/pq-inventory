@@ -45,6 +45,10 @@ Check connection reports which identity is used, mints a token, lists one asset,
 
 The v0.1 command line path (`pq-inventory scan --gcp PROJECT`) is unchanged: it reads one project with your own credentials through each product's API.
 
+### Without a reader
+
+If you cannot create the reader (creating a service account needs `iam.serviceAccounts.create`), tick **Read with my own credentials** and give a project scope, with reader and quota project empty. The connection then makes the same reads as `pq-inventory scan --gcp PROJECT`: your Application Default Credentials, each product's list API, every request a GET (plus `testIamPermissions` in Check connection). The Viewer role is enough. The difference from a reader is the token: it carries all of your own permissions, not only read-only roles. Folders and organizations need the reader.
+
 ## What is read
 
 All through `assets.list` with `contentType=RESOURCE`. Every request is a GET; the only POSTs are minting the reader's token and `testIamPermissions`, which reads the caller's own permissions.

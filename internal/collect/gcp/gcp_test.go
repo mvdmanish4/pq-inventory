@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mvdmanish4/pq-inventory/internal/asset"
+	"github.com/mvdmanish4/pq-inventory/internal/connector"
 	"github.com/mvdmanish4/pq-inventory/internal/fix"
 	"github.com/mvdmanish4/pq-inventory/internal/policy"
 )
@@ -543,6 +544,40 @@ func TestCheck(t *testing.T) {
 	for _, want := range []string{"cloudkms.locations.list", "cloudkms.cryptoKeyVersions.list", "roles/cloudkms.viewer", "iam.serviceAccountKeys.list", "roles/iam.securityReviewer"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("problems do not mention %s: %v", want, problems)
+		}
+	}
+}
+
+func TestDirectConnector(t *testing.T) {
+	k, _ := connector.Lookup("gcp")
+	c, err := k.New(connector.Connection{Kind: "gcp", Config: map[string]string{"scope": "projects/" + project, "direct": "true"}}, connector.Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dc, ok := c.(*directConn)
+	if !ok || dc.opt.Project != project || c.Kind() != "gcp" {
+		t.Fatalf("connector %#v", c)
+	}
+	f := newFake(t)
+	dc.opt.HTTP, dc.opt.Endpoints = f.srv.Client(), f.endpoints()
+	r, err := c.Collect(context.Background())
+	want, _ := scan(t, f)
+	if err != nil || len(r.Assets) == 0 || len(r.Assets) != len(want) {
+		t.Errorf("collect: %d assets, want %d (%v)", len(r.Assets), len(want), err)
+	}
+	// Missing permissions are optional: each leaves one product out.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"permissions": []string{"compute.sslPolicies.list"}})
+	}))
+	defer srv.Close()
+	dc.opt.HTTP, dc.opt.Endpoints = srv.Client(), Endpoints{ResourceManager: srv.URL}
+	probs := c.Check(context.Background())
+	if len(probs) != len(Permissions)-1 {
+		t.Fatalf("problems %v", probs)
+	}
+	for _, p := range probs {
+		if !strings.HasPrefix(p.Detail, "Optional: missing ") {
+			t.Errorf("problem %q", p.Detail)
 		}
 	}
 }

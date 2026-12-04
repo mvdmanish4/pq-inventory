@@ -141,8 +141,45 @@ func newConnector(cn connector.Connection, d connector.Deps) (connector.Connecto
 	if quota != "" && !projectIDRe.MatchString(quota) {
 		return nil, fmt.Errorf("gcp: quota project %q is not a project ID", quota)
 	}
-	_ = project
+	if cn.Config["direct"] == "true" {
+		switch {
+		case project == "":
+			return nil, errors.New("gcp: your own credentials can read one project only; give the scope as projects/PROJECT_ID, or use a reader for a folder or organization")
+		case reader != "" || quota != "":
+			return nil, errors.New("gcp: with your own credentials, leave the reader and quota project empty")
+		}
+		return &directConn{opt: Options{Project: project}}, nil
+	}
 	return &conn{opt: ScopeOptions{Scope: norm, Reader: reader, QuotaProject: quota, Plain: d.HTTP}}, nil
+}
+
+// directConn reads one project with this machine's own Application Default
+// Credentials, through each product's API: the same reads as
+// pq-inventory scan --gcp. It is for when no reader service account can be
+// created. Every request is still a read.
+type directConn struct {
+	opt Options
+}
+
+func (c *directConn) Kind() string { return "gcp" }
+
+// Check reports missing credentials and the permissions Scan uses that the
+// caller lacks. A missing permission leaves out one product, so it does not
+// stop the scan.
+func (c *directConn) Check(ctx context.Context) []connector.Problem {
+	var out []connector.Problem
+	for _, p := range Check(ctx, c.opt) {
+		if strings.HasPrefix(p, "missing ") {
+			p = "Optional: " + p
+		}
+		out = append(out, connector.Problem{Detail: p})
+	}
+	return out
+}
+
+func (c *directConn) Collect(ctx context.Context) (connector.Result, error) {
+	as, notes, err := Scan(ctx, c.opt)
+	return connector.Result{Assets: as, Notes: notes}, err
 }
 
 // SetupScriptURL is where the setup script lives in the public repository.
@@ -162,6 +199,10 @@ func Guide() connector.SetupGuide {
 				Help: "Optional for a project scope (defaults to " + ReaderName + "@PROJECT.iam.gserviceaccount.com). Required for a folder or organization."},
 			{Name: "quota_project", Label: "Quota project", Placeholder: "example-project",
 				Help: "Optional. The project whose Cloud Asset API quota is used. Leave empty to use the reader's own project."},
+			{Name: "direct", Label: "Read with my own credentials instead of a reader", Kind: "checkbox",
+				Help: "For one project when you cannot create the reader service account. pq-inventory then reads with this machine's Application Default Credentials, " +
+					"through each product's API, like pq-inventory scan --gcp. Every request is still a read, but the token carries all of your own permissions. " +
+					"Your Viewer role is enough. Leave the reader and quota project empty."},
 		},
 		Steps: []connector.SetupStep{
 			{Title: "Sign in on the machine that runs pq-inventory",
@@ -185,6 +226,11 @@ func Guide() connector.SetupGuide {
 					"gcloud projects add-iam-policy-binding $P --member serviceAccount:$SA --role " + QuotaRole + " --condition=None",
 					"gcloud iam service-accounts add-iam-policy-binding $SA --project $P --member user:$(gcloud config get-value account) --role " + ImpersonationRole,
 				}, "\n")},
+			{Title: "If you cannot create the reader",
+				Body: "For a single project, tick \"Read with my own credentials\" above and leave the reader and quota project empty. " +
+					"The scan reads KMS keys, load balancer SSL policies and certificates, Certificate Manager and service account key metadata with your own login. " +
+					"Check connection lists any of " + strings.Join(Roles, ", ") + " you lack; each only leaves its product out.",
+				Command: "gcloud auth application-default login"},
 			{Title: "Enter the scope above and choose Check connection",
 				Body: "The check says which identity is used, mints a token, lists one asset and names anything missing with the command that fixes it. New IAM grants can take a minute or two to apply."},
 		},

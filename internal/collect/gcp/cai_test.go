@@ -834,7 +834,7 @@ func TestConnectorRegistered(t *testing.T) {
 			t.Errorf("field %s is secret; the GCP connector stores no secret", fl.Name)
 		}
 	}
-	if strings.Join(names, ",") != "scope,reader,quota_project" || !g.Fields[0].Required {
+	if strings.Join(names, ",") != "scope,reader,quota_project,direct" || !g.Fields[0].Required {
 		t.Errorf("fields %v", names)
 	}
 	all := ""
@@ -854,6 +854,15 @@ func TestConnectorRegistered(t *testing.T) {
 	}
 	if _, err := k.New(connector.Connection{Kind: "gcp", Config: map[string]string{}}, connector.Deps{}); err == nil {
 		t.Error("missing scope accepted")
+	}
+	for _, cfg := range []map[string]string{
+		{"scope": "organizations/456", "direct": "true"},
+		{"scope": "example-project", "reader": testReader, "direct": "true"},
+		{"scope": "example-project", "quota_project": "example-quota", "direct": "true"},
+	} {
+		if _, err := k.New(connector.Connection{Kind: "gcp", Config: cfg}, connector.Deps{}); err == nil {
+			t.Errorf("own credentials accepted with %v", cfg)
+		}
 	}
 
 	// End to end through the connector interface.
