@@ -68,9 +68,11 @@ func Guide() connector.SetupGuide {
 			"organization; its private key stays on this machine. Nothing is cloned to disk: each repository archive is read in memory.",
 		Fields: []connector.Field{
 			{Name: cfgOrg, Label: "Organization", Placeholder: "example-org", Required: true,
-				Help: "The organization's login, as in github.com/<organization>."},
+				Help:     "The organization's login, as in github.com/<organization>.",
+				LockedBy: cfgAppID, LockedNote: "This connection reads through a GitHub App installed on this organization. Connect another organization as a new connection."},
 			{Name: secretToken, Label: "Fine-grained read-only token (fallback)", Secret: true,
-				Help: "Leave empty to create the GitHub App with one click (recommended). Only fill this in if you cannot create an App in the organization."},
+				Help:     "Leave empty to create the GitHub App with one click (recommended). Only fill this in if you cannot create an App in the organization.",
+				LockedBy: cfgAppID, LockedNote: "This connection reads through its GitHub App, which is used instead of any token."},
 		},
 		Steps: []connector.SetupStep{
 			{Title: "Recommended: create the App with one click",

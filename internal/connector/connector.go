@@ -97,6 +97,12 @@ type Field struct {
 	Required    bool   `json:"required,omitempty"`
 	Secret      bool   `json:"secret,omitempty"` // stored through Secrets, not Config
 	Kind        string `json:"kind,omitempty"`   // "text" (default), "textarea", "checkbox"
+	// LockedBy names a Config key a setup flow stores. While a connection
+	// has it, the field cannot be edited: the flow's result is tied to the
+	// field's value (an uploaded file's path, a GitHub App's organization).
+	// LockedNote tells the user why and what to do instead.
+	LockedBy   string `json:"locked_by,omitempty"`
+	LockedNote string `json:"locked_note,omitempty"`
 }
 
 // SetupStep is one numbered step, optionally with a command or script to

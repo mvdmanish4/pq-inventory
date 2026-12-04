@@ -220,6 +220,15 @@ func (f *fakeBackend) Connect(_ context.Context, kind string, form map[string]st
 	return connector.Connection{ID: "new1", Kind: kind}, nil
 }
 
+func (f *fakeBackend) Update(_ context.Context, id string, form map[string]string) (connector.Connection, error) {
+	f.call("update:" + id)
+	f.lastForm = form
+	if f.connectErr != nil {
+		return connector.Connection{}, f.connectErr
+	}
+	return connector.Connection{ID: id}, nil
+}
+
 func (f *fakeBackend) Check(_ context.Context, id string) ([]connector.Problem, error) {
 	f.call("check:" + id)
 	if id == "missing" {

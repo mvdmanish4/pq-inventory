@@ -166,6 +166,7 @@ func Handler(b Backend, o Options) http.Handler {
 	mux.HandleFunc("POST /connections/{id}/scan", s.post(s.scan))
 	mux.HandleFunc("POST /connections/{id}/check", s.post(s.check))
 	mux.HandleFunc("POST /connections/{id}/disconnect", s.post(s.disconnect))
+	mux.HandleFunc("POST /connections/{id}/edit", s.post(s.update))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusNotFound, "Page not found", "There is nothing at this address.")
 	})
@@ -431,6 +432,7 @@ var flashes = map[string]string{
 	"connected":    "Connected. The first scan is queued.",
 	"scan-queued":  "Scan queued. Results appear here when it finishes.",
 	"disconnected": "Disconnected. The connection, its data and its secrets were removed.",
+	"updated":      "Saved. A scan with the new settings is queued; until it finishes, what the old settings found stays listed.",
 	"imported":     "Import stored and queued.",
 }
 
@@ -444,7 +446,8 @@ func (s *server) connectionsPage(w http.ResponseWriter, r *http.Request, status 
 	if err != nil && errText == "" {
 		errText, status = "Could not load connections: "+err.Error(), http.StatusInternalServerError
 	}
-	d := connData{Conns: connViews(conns), Guides: s.b.Guides()}
+	guides := s.b.Guides()
+	d := connData{Conns: connViews(conns, guides), Guides: guides}
 	for i := range d.Conns {
 		if checkedID != "" && d.Conns[i].ID == checkedID {
 			d.Conns[i].Checked = true
@@ -586,6 +589,57 @@ func (s *server) scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seeOther(w, r, "/connections?ok=scan-queued")
+}
+
+// update saves a connection's edit form. Only the fields the form sent
+// change, so a field left out (a locked value) stays as it is; a checkbox
+// is always sent as "true" or "false".
+func (s *server) update(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var kind string
+	var cfg map[string]string
+	conns, err := s.b.Connections(r.Context())
+	if err == nil {
+		for _, c := range conns {
+			if c.ID == id {
+				kind, cfg = c.Kind, c.Config
+			}
+		}
+	}
+	var guide *connector.SetupGuide
+	for _, g := range s.b.Guides() {
+		if g.Kind == kind {
+			g := g
+			guide = &g
+		}
+	}
+	if guide == nil {
+		s.connectionsPage(w, r, http.StatusBadRequest, "", "Unknown connection.", "", nil)
+		return
+	}
+	form := map[string]string{}
+	for _, f := range guide.Fields {
+		_, sent := r.PostForm[f.Name]
+		v := r.PostFormValue(f.Name)
+		switch {
+		case f.LockedBy != "" && cfg[f.LockedBy] != "":
+		case f.Kind == "checkbox":
+			form[f.Name] = "false"
+			if v != "" {
+				form[f.Name] = "true"
+			}
+		case !sent:
+		case f.Secret:
+			form[f.Name] = v
+		default:
+			form[f.Name] = strings.TrimSpace(v)
+		}
+	}
+	if _, err := s.b.Update(r.Context(), id, form); err != nil {
+		s.connectionsPage(w, r, http.StatusBadRequest, "", "Could not save: "+err.Error(), "", nil)
+		return
+	}
+	seeOther(w, r, "/connections?ok=updated#conn-"+url.PathEscape(id))
 }
 
 func (s *server) disconnect(w http.ResponseWriter, r *http.Request) {

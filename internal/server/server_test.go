@@ -89,6 +89,7 @@ func init() {
 				{Name: "script", Label: "Script", Required: true},
 				{Name: "token", Label: "Token", Secret: true},
 				{Name: "extra", Label: "Extra"},
+				{Name: "account", Label: "Account", LockedBy: "flow_id", LockedNote: "Set by the flow."},
 			}}
 		}
 	}
@@ -469,6 +470,118 @@ func TestConnectValidationAndRollback(t *testing.T) {
 	}
 	if _, err := s.Check(bg, "nope"); err == nil {
 		t.Error("Check on an unknown id should fail")
+	}
+}
+
+func TestUpdateConnection(t *testing.T) {
+	s := openServer(t)
+	noop := func(context.Context, connector.Connection, connector.Deps, []connector.Target) (connector.Result, error) {
+		return connector.Result{}, nil
+	}
+	a := newScript(t, noop)
+	scriptsMu.Lock()
+	scripts[a+"/b"], scripts[a+"/c"] = &script{collect: noop}, &script{collect: noop}
+	scriptsMu.Unlock()
+
+	c, err := s.Connect(bg, "fake", map[string]string{"script": a, "token": "tok-old-value-123", "extra": "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.Connect(bg, "fake", map[string]string{"script": a + "/c"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	// Required field emptied, a duplicate of another connection, and a
+	// config the connector refuses: each leaves everything as it was.
+	for name, form := range map[string]map[string]string{
+		"required":  {"script": " "},
+		"duplicate": {"script": a + "/c", "extra": ""},
+		"refused":   {"script": "missing", "token": "tok-new-value-456"},
+	} {
+		if _, err := s.Update(bg, c.ID, form); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "tok-new-value-456") {
+			t.Errorf("%s: error echoes the secret: %v", name, err)
+		}
+	}
+	if v, _ := s.secrets.Get(c.ID, "token"); v != "tok-old-value-123" {
+		t.Errorf("refused update changed the secret: %q", v)
+	}
+
+	// Config a setup flow stored, outside the guide's fields, must survive.
+	c.Config["app_id"] = "42"
+	if _, err := s.store.SaveConnection(bg, c); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change the required field and clear extra; leave the token empty.
+	got, err := s.Update(bg, c.ID, map[string]string{"script": a + "/b", "extra": "", "token": ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	stored, _ := s.store.GetConnection(bg, c.ID)
+	if got.ID != c.ID || stored.Config["script"] != a+"/b" || stored.Config["app_id"] != "42" || stored.Name != a+"/b" {
+		t.Errorf("stored %+v", stored)
+	}
+	if _, ok := stored.Config["extra"]; ok {
+		t.Error("cleared field kept")
+	}
+	if v, _ := s.secrets.Get(c.ID, "token"); v != "tok-old-value-123" {
+		t.Errorf("empty secret replaced the stored one: %q", v)
+	}
+	if getScript(a+"/b").calls != 1 {
+		t.Errorf("no rescan with the new settings (%d runs)", getScript(a+"/b").calls)
+	}
+	// A new secret replaces the old; a field not sent stays.
+	if _, err := s.Update(bg, c.ID, map[string]string{"token": "tok-new-value-456"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	if v, _ := s.secrets.Get(c.ID, "token"); v != "tok-new-value-456" {
+		t.Errorf("secret %q", v)
+	}
+	if stored, _ := s.store.GetConnection(bg, c.ID); stored.Config["script"] != a+"/b" {
+		t.Errorf("field not sent changed: %+v", stored.Config)
+	}
+	if cs, _ := s.Connections(bg); len(cs) != 2 {
+		t.Errorf("connections = %d, want 2 (updated in place)", len(cs))
+	}
+	if _, err := s.Update(bg, "nope", nil); err == nil {
+		t.Error("update of an unknown id")
+	}
+	_ = other
+
+	// A field a setup flow tied the connection to cannot change.
+	c.Config["account"], c.Config["flow_id"] = "acct-a", "7"
+	if _, err := s.store.SaveConnection(bg, c); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(bg, c.ID, map[string]string{"account": "acct-b"}); err == nil || !strings.Contains(err.Error(), "Set by the flow.") {
+		t.Errorf("locked field changed: %v", err)
+	}
+	if _, err := s.Update(bg, c.ID, map[string]string{"account": "acct-a", "extra": "y"}); err != nil {
+		t.Errorf("unchanged locked field refused: %v", err)
+	}
+	s.Wait()
+
+	// The stored copy of an uploaded import cannot be pointed elsewhere:
+	// a later upload of the same name would overwrite that file.
+	if err := s.Import(bg, "inventory.csv", []byte("system_type,name,location,usage,algorithm,key_bits\nwifi,radius,radius.example.com:1812,certificate,RSA,2048\n")); err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	var up connector.Connection
+	all, _ := s.store.ListConnections(bg)
+	for _, x := range all {
+		if x.Config["upload"] != "" {
+			up = x
+		}
+	}
+	mine := filepath.Join(t.TempDir(), "mine.csv")
+	if _, err := s.Update(bg, up.ID, map[string]string{"path": mine}); err == nil {
+		t.Error("path of an uploaded import changed")
 	}
 }
 
