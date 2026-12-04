@@ -562,12 +562,37 @@ func (s *server) connect(w http.ResponseWriter, r *http.Request) {
 		}
 		form[f.Name] = v
 	}
+	if to, ok := startFlow(guide, form); ok {
+		seeOther(w, r, to)
+		return
+	}
 	c, err := s.b.Connect(r.Context(), kind, form)
 	if err != nil {
 		s.connectionsPage(w, r, http.StatusBadRequest, "", "Could not connect: "+err.Error(), "", nil)
 		return
 	}
 	seeOther(w, r, "/connections?ok=connected#conn-"+url.PathEscape(c.ID))
+}
+
+// startFlow returns where to send a connect form that leaves every secret
+// empty when its kind creates the credential through its own flow: the
+// flow's path with the form's other fields as query parameters.
+func startFlow(g *connector.SetupGuide, form map[string]string) (string, bool) {
+	if g.StartFlow == "" {
+		return "", false
+	}
+	q := url.Values{}
+	for _, f := range g.Fields {
+		v := form[f.Name]
+		switch {
+		case f.Secret && strings.TrimSpace(v) != "": // the backend trims it too
+			return "", false
+		case f.Secret, v == "", f.Kind == "checkbox" && v == "false":
+		default:
+			q.Set(f.Name, v)
+		}
+	}
+	return g.StartFlow + "?" + q.Encode(), true
 }
 
 func (s *server) check(w http.ResponseWriter, r *http.Request) {

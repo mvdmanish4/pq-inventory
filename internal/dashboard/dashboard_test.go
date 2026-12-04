@@ -315,6 +315,17 @@ func TestActions(t *testing.T) {
 	if got := b.lastForm; got["org"] != "example-org" || got["token"] != "s3cret-value" || got["include_archived"] != "true" || len(got) != 3 {
 		t.Errorf("connect form: %v", got)
 	}
+	// no token: the App flow creates the credential and the connection, so
+	// nothing is saved here
+	w = postForm(h, "/connections/new?kind=github", form("org", " example-org ", "include_archived", "true"), c, nil)
+	if loc := w.Header().Get("Location"); w.Code != 303 || loc != "/connect/github/start?include_archived=true&org=example-org" {
+		t.Errorf("connect without token: %d %s", w.Code, loc)
+	}
+	// a token of only spaces counts as empty, as the backend trims it
+	w = postForm(h, "/connections/new?kind=github", form("org", "example-org", "token", "  "), c, nil)
+	if loc := w.Header().Get("Location"); w.Code != 303 || !strings.HasPrefix(loc, "/connect/github/start?") {
+		t.Errorf("blank token: %d %s", w.Code, loc)
+	}
 	if w := postForm(h, "/connections/new?kind=github", form("token", "s3cret-value"), c, nil); w.Code != 400 || !strings.Contains(w.Body.String(), "is required") {
 		t.Errorf("missing required field: %d", w.Code)
 	}

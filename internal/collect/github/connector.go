@@ -60,8 +60,9 @@ func Guide() connector.SetupGuide {
 		perms = append(perms, fmt.Sprintf("%s (read): %s", p.label, p.why))
 	}
 	return connector.SetupGuide{
-		Kind:  "github",
-		Title: "GitHub organization",
+		Kind:      "github",
+		Title:     "GitHub organization",
+		StartFlow: "/connect/github/start",
 		Summary: "Reads deploy keys, members' public SSH and GPG keys, signing steps in workflows, signature files on releases, " +
 			"and the code and dependency manifests of each repository's default branch. Read-only: pq-inventory only sends GET requests, " +
 			"plus the two token exchanges every GitHub App makes. It reads through a private GitHub App that you create in your own " +

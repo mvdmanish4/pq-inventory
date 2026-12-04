@@ -195,7 +195,7 @@ func (f *fakeBackend) Connections(context.Context) ([]ConnectionStatus, error) {
 
 func (f *fakeBackend) Guides() []connector.SetupGuide {
 	return []connector.SetupGuide{
-		{Kind: "github", Title: "GitHub", Summary: "Deploy keys, signing keys and workflow signing steps, read-only.",
+		{Kind: "github", Title: "GitHub", Summary: "Deploy keys, signing keys and workflow signing steps, read-only.", StartFlow: "/connect/github/start",
 			Fields: []connector.Field{
 				{Name: "org", Label: "Organization", Placeholder: "example-org", Required: true},
 				{Name: "token", Label: "Read-only token", Secret: true, Help: "Stored in the keychain."},
