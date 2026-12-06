@@ -515,7 +515,14 @@ func (s *server) post(next http.HandlerFunc) http.HandlerFunc {
 func eq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 func sameOrigin(r *http.Request) bool {
-	if v := r.Header.Get("Sec-Fetch-Site"); v != "" && v != "same-origin" && v != "none" {
+	// Sec-Fetch-Site is set by the browser and cannot be forged by a page.
+	// Trust it when present: the pages send Referrer-Policy: no-referrer,
+	// under which browsers send "Origin: null" on same-origin form POSTs.
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin", "none":
+		return true
+	case "":
+	default:
 		return false
 	}
 	if o := r.Header.Get("Origin"); o != "" {

@@ -244,14 +244,15 @@ func TestCSRF(t *testing.T) {
 	good := url.Values{"csrf": {tok}}
 
 	reject := map[string]*httptest.ResponseRecorder{
-		"no token":         postForm(h, "/connections/c1/scan", url.Values{}, c, nil),
-		"wrong token":      postForm(h, "/connections/c1/scan", url.Values{"csrf": {"x"}}, c, nil),
-		"no cookie":        postForm(h, "/connections/c1/scan", good, nil, nil),
-		"wrong cookie":     postForm(h, "/connections/c1/scan", good, &http.Cookie{Name: csrfCookie, Value: "x"}, nil),
-		"cross origin":     postForm(h, "/connections/c1/scan", good, c, map[string]string{"Origin": "https://evil.example.com"}),
-		"cross site fetch": postForm(h, "/connections/c1/scan", good, c, map[string]string{"Sec-Fetch-Site": "cross-site"}),
-		"disconnect":       postForm(h, "/connections/c1/disconnect", url.Values{"confirm": {"yes"}}, c, nil),
-		"connect":          postForm(h, "/connections/new?kind=github", url.Values{"org": {"example-org"}}, c, nil),
+		"no token":                       postForm(h, "/connections/c1/scan", url.Values{}, c, nil),
+		"wrong token":                    postForm(h, "/connections/c1/scan", url.Values{"csrf": {"x"}}, c, nil),
+		"no cookie":                      postForm(h, "/connections/c1/scan", good, nil, nil),
+		"wrong cookie":                   postForm(h, "/connections/c1/scan", good, &http.Cookie{Name: csrfCookie, Value: "x"}, nil),
+		"cross origin":                   postForm(h, "/connections/c1/scan", good, c, map[string]string{"Origin": "https://evil.example.com"}),
+		"cross site fetch":               postForm(h, "/connections/c1/scan", good, c, map[string]string{"Sec-Fetch-Site": "cross-site"}),
+		"null origin, no fetch metadata": postForm(h, "/connections/c1/scan", good, c, map[string]string{"Origin": "null"}),
+		"disconnect":                     postForm(h, "/connections/c1/disconnect", url.Values{"confirm": {"yes"}}, c, nil),
+		"connect":                        postForm(h, "/connections/new?kind=github", url.Values{"org": {"example-org"}}, c, nil),
 	}
 	for name, w := range reject {
 		if w.Code != http.StatusForbidden {
@@ -290,6 +291,11 @@ func TestActions(t *testing.T) {
 
 	if w := postForm(h, "/connections/c1/scan", form(), c, same); w.Code != 303 || w.Header().Get("Location") != "/connections?ok=scan-queued" {
 		t.Errorf("scan: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	// What browsers send for a same-origin form POST under Referrer-Policy: no-referrer.
+	browser := map[string]string{"Origin": "null", "Sec-Fetch-Site": "same-origin"}
+	if w := postForm(h, "/connections/c1/scan", form(), c, browser); w.Code != 303 {
+		t.Errorf("same-origin form with Origin: null refused: %d", w.Code)
 	}
 	if w := postForm(h, "/connections/scan", form(), c, nil); w.Code != 303 {
 		t.Errorf("scan all: %d", w.Code)
@@ -330,7 +336,7 @@ func TestActions(t *testing.T) {
 		t.Error("secret echoed into the form")
 	}
 
-	want := []string{"scan:c1", "scan:", "check:c1", "check:missing", "disconnect:c1", "connect:github", "connect:github"}
+	want := []string{"scan:c1", "scan:c1", "scan:", "check:c1", "check:missing", "disconnect:c1", "connect:github", "connect:github"}
 	if strings.Join(b.calls, ",") != strings.Join(want, ",") {
 		t.Errorf("calls %v, want %v", b.calls, want)
 	}
