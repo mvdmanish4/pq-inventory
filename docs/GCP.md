@@ -24,7 +24,7 @@ bash scripts/gcp-setup.sh projects/example-project
 bash scripts/gcp-setup.sh organizations/123456789012 example-project
 ```
 
-The script (about 80 lines, read it first) enables two APIs in the reader's project, creates the reader, grants the roles below, lets you mint tokens for the reader, and prints the commands that undo all of it.
+The script (about 150 lines, read it first) first checks that your gcloud account holds every permission it needs, through `testIamPermissions`, and stops with the list of missing ones before changing anything (`SKIP_CHECK=1` skips the check). Then it enables two APIs in the reader's project, creates the reader, grants the roles below, lets you mint tokens for the reader, and prints the commands that undo all of it.
 
 | Role | Where | Why |
 |---|---|---|
