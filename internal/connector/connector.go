@@ -86,6 +86,12 @@ type SetupGuide struct {
 	Summary string      `json:"summary"`
 	Fields  []Field     `json:"fields"` // what the user types to create a connection
 	Steps   []SetupStep `json:"steps"`
+	// StartFlow, when set, is a path on this server that creates the
+	// credential and the connection itself (the GitHub App manifest flow).
+	// The connect form redirects there when every secret field is left
+	// empty, passing the non-secret fields as query parameters; the flow
+	// reads the ones it knows (GitHub: org) and ignores the rest.
+	StartFlow string `json:"start_flow,omitempty"`
 }
 
 // Field is one input on the connect form.
