@@ -348,7 +348,31 @@ func TestActions(t *testing.T) {
 		t.Error("secret echoed into the form")
 	}
 
-	want := []string{"scan:c1", "scan:c1", "scan:", "check:c1", "check:missing", "disconnect:c1", "connect:github", "connect:github"}
+	// edit: the form is prefilled without secrets; only sent fields change
+	_, page := get(t, h, "/connections")
+	mustContain(t, page, `action="/connections/c1/edit"`, `name="org" value="example-org"`, `placeholder="unchanged"`, `action="/connections/c3/edit"`, ">example.com</textarea>")
+	mustNotContain(t, page, "should-never-render")
+	b.connectErr = nil
+	w = postForm(h, "/connections/c1/edit", form("org", " other-org ", "token", "", "extra", "ignored"), c, nil)
+	if w.Code != 303 || w.Header().Get("Location") != "/connections?ok=updated#conn-c1" {
+		t.Errorf("edit: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if got := b.lastForm; got["org"] != "other-org" || got["token"] != "" || got["include_archived"] != "false" || len(got) != 3 {
+		t.Errorf("edit form: %v", got)
+	}
+	postForm(h, "/connections/c1/edit", form("include_archived", "true"), c, nil)
+	if got := b.lastForm; got["include_archived"] != "true" || len(got) != 1 {
+		t.Errorf("edit form, only a checkbox sent: %v", got)
+	}
+	if w := postForm(h, "/connections/missing/edit", form("org", "x"), c, nil); w.Code != 400 {
+		t.Errorf("edit of an unknown connection: %d", w.Code)
+	}
+	b.connectErr = errors.New("org is required")
+	if w := postForm(h, "/connections/c1/edit", form("org", ""), c, nil); w.Code != 400 || !strings.Contains(w.Body.String(), "Could not save") {
+		t.Errorf("edit error: %d", w.Code)
+	}
+
+	want := []string{"scan:c1", "scan:c1", "scan:", "check:c1", "check:missing", "disconnect:c1", "connect:github", "connect:github", "update:c1", "update:c1", "update:c1"}
 	if strings.Join(b.calls, ",") != strings.Join(want, ",") {
 		t.Errorf("calls %v, want %v", b.calls, want)
 	}
@@ -580,6 +604,32 @@ func TestFixedBy(t *testing.T) {
 		if who, p := fixedBy(c.a); who != c.who || p != c.provider {
 			t.Errorf("%s: got %s/%q, want %s/%q", c.name, who, p, c.who, c.provider)
 		}
+	}
+}
+
+func TestEditFieldsLock(t *testing.T) {
+	g := []connector.SetupGuide{{Kind: "k", Fields: []connector.Field{
+		{Name: "org", Label: "Org", LockedBy: "app_id", LockedNote: "Tied to the App."},
+		{Name: "token", Label: "Token", Secret: true, LockedBy: "app_id", LockedNote: "The App is used."},
+		{Name: "note", Label: "Note"},
+		{Name: "api_key", Label: "Key"},
+	}}}
+	c := ConnectionStatus{Connection: connector.Connection{ID: "c", Kind: "k", Config: map[string]string{"org": "o", "note": "n", "api_key": "v"}}}
+	byName := func(fs []editField) map[string]editField {
+		m := map[string]editField{}
+		for _, f := range fs {
+			m[f.Name] = f
+		}
+		return m
+	}
+	f := byName(editFields(c, g))
+	if f["org"].Locked || f["org"].Value != "o" || f["token"].Locked || f["token"].Value != "" || f["note"].Value != "n" || !f["api_key"].Locked || f["api_key"].Value != "" {
+		t.Errorf("without app_id: %+v", f)
+	}
+	c.Config["app_id"] = "1"
+	f = byName(editFields(c, g))
+	if !f["org"].Locked || f["org"].Value != "o" || f["org"].Note != "Tied to the App." || !f["token"].Locked || f["note"].Locked {
+		t.Errorf("with app_id: %+v", f)
 	}
 }
 

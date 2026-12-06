@@ -227,6 +227,103 @@ func (s *Server) Connect(ctx context.Context, kind string, form map[string]strin
 	return c, nil
 }
 
+// Update changes a connection's settings in place, so it keeps its id, its
+// run history and its stored secrets. Only the fields of its kind's guide
+// that are present in form change: a non-secret field set to "" is cleared
+// (refused if required), and a secret field left empty keeps the stored
+// secret. Configuration the guide does not list, such as what a setup flow
+// stored, is kept. A rescan is queued.
+func (s *Server) Update(ctx context.Context, connID string, form map[string]string) (connector.Connection, error) {
+	c, err := s.store.GetConnection(ctx, connID)
+	if err != nil {
+		return c, notFound(err, connID)
+	}
+	k, ok := connector.Lookup(c.Kind)
+	if !ok || k.New == nil {
+		return c, fmt.Errorf("unknown connection kind %q", c.Kind)
+	}
+	var guide connector.SetupGuide
+	if k.Guide != nil {
+		guide = k.Guide()
+	}
+	next := c
+	next.Config = map[string]string{}
+	for key, v := range c.Config {
+		next.Config[key] = v
+	}
+	secretVals := map[string]string{}
+	for _, f := range guide.Fields {
+		raw, present := form[f.Name]
+		v := strings.TrimSpace(raw)
+		if present && f.LockedBy != "" && c.Config[f.LockedBy] != "" && (f.Secret && v != "" || !f.Secret && v != c.Config[f.Name]) {
+			return c, fmt.Errorf("%s cannot be changed here. %s", f.Label, f.LockedNote)
+		}
+		switch {
+		case !present:
+		case f.Secret:
+			if v != "" {
+				secretVals[f.Name] = v
+			}
+		case v == "" && f.Required:
+			label := f.Label
+			if label == "" {
+				label = f.Name
+			}
+			return c, fmt.Errorf("%s is required", label)
+		case v == "":
+			delete(next.Config, f.Name)
+		default:
+			// A name taken from this field at connect time follows it.
+			if f.Required && c.Name == c.Config[f.Name] {
+				next.Name = v
+			}
+			next.Config[f.Name] = v
+		}
+	}
+	if v := strings.TrimSpace(form["interval"]); v != "" {
+		if _, err := ParseInterval(v); err != nil {
+			return c, err
+		}
+		next.Config["interval"] = v
+	}
+	if v := strings.TrimSpace(form["name"]); v != "" {
+		next.Name = v
+	}
+	if len(next.Name) > 200 {
+		next.Name = next.Name[:200]
+	}
+
+	existing, err := s.store.ListConnections(ctx)
+	if err != nil {
+		return c, err
+	}
+	for _, e := range existing {
+		if e.ID != c.ID && e.Kind == c.Kind && reflect.DeepEqual(withoutInterval(e.Config), withoutInterval(next.Config)) {
+			return c, fmt.Errorf("%q is already connected with the same settings", e.Name)
+		}
+	}
+	var red redactor
+	for _, v := range secretVals {
+		red.add(v)
+	}
+	// Validate before anything is written, so a refused change leaves the
+	// connection and its secrets as they were.
+	if _, err := k.New(next, s.deps()); err != nil {
+		return c, red.err(err)
+	}
+	for name, v := range secretVals {
+		if err := s.secrets.Set(c.ID, name, v); err != nil {
+			return c, red.err(err)
+		}
+	}
+	if next, err = s.store.SaveConnection(ctx, next); err != nil {
+		return c, err
+	}
+	s.logf("updated %s %s", next.Kind, next.Name)
+	s.queue(next.ID)
+	return next, nil
+}
+
 func withoutInterval(m map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range m {

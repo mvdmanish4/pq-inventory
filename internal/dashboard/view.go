@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mvdmanish4/pq-inventory/internal/asset"
+	"github.com/mvdmanish4/pq-inventory/internal/connector"
 	"github.com/mvdmanish4/pq-inventory/internal/packages"
 	"github.com/mvdmanish4/pq-inventory/internal/policy"
 	"github.com/mvdmanish4/pq-inventory/internal/report"
@@ -607,7 +608,7 @@ type overviewView struct {
 const overviewRows = 8
 
 func buildOverview(r *report.Report, trend []TrendPoint, conns []ConnectionStatus) overviewView {
-	o := overviewView{Conns: connViews(conns), Spark: spark(trend)}
+	o := overviewView{Conns: connViews(conns, nil), Spark: spark(trend)}
 	if r == nil {
 		o.Empty = true
 		return o
@@ -889,17 +890,58 @@ type connView struct {
 	Checked            bool
 	CheckPath, ScanURL string
 	DisconnectPath     string
+	EditPath           string
+	Edit               []editField // the kind's fields, prefilled; none when the kind has no form
+}
+
+// editField is one input of a connection's edit form. Secret fields are
+// never prefilled: left empty they keep the stored secret. Locked fields
+// are shown, not sent, so they stay as they are: a value a setup flow tied
+// the connection to (Field.LockedBy), or one that would be redacted.
+type editField struct {
+	connector.Field
+	ID, Value string
+	Locked    bool
+	Note      string // why a locked field cannot be edited
 }
 
 type problemView struct{ Detail, Fix string }
 
-func connViews(cs []ConnectionStatus) []connView {
+func editFields(c ConnectionStatus, guides []connector.SetupGuide) []editField {
+	var out []editField
+	for _, g := range guides {
+		if g.Kind != c.Kind {
+			continue
+		}
+		for _, f := range g.Fields {
+			e := editField{Field: f, ID: "e-" + c.ID + "-" + f.Name}
+			v := c.Config[f.Name]
+			switch {
+			case f.LockedBy != "" && c.Config[f.LockedBy] != "":
+				e.Locked, e.Note = true, f.LockedNote
+				if !f.Secret && redactKV(f.Name, v) == v {
+					e.Value = v
+				}
+			case f.Secret:
+			case redactKV(f.Name, v) == v:
+				e.Value = v
+			default:
+				e.Locked, e.Note = true, "Hidden here because it looks like a secret; it stays as it is."
+			}
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func connViews(cs []ConnectionStatus, guides []connector.SetupGuide) []connView {
 	out := make([]connView, 0, len(cs))
 	for _, c := range cs {
 		base := "/connections/" + url.PathEscape(c.ID)
 		v := connView{ID: c.ID, Kind: c.Kind, Name: c.Name, LastRun: fmtTimePtr(c.LastRunAt), NextRun: fmtTimePtr(c.NextRunAt),
 			LastError: redact(c.LastError), Assets: c.Assets, Notes: c.Notes, Running: c.Running,
-			CheckPath: base + "/check", ScanURL: base + "/scan", DisconnectPath: base + "/disconnect"}
+			CheckPath: base + "/check", ScanURL: base + "/scan", DisconnectPath: base + "/disconnect",
+			EditPath: base + "/edit", Edit: editFields(c, guides)}
 		if v.Name == "" {
 			v.Name = c.Kind
 		}

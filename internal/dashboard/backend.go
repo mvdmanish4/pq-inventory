@@ -51,6 +51,10 @@ type Backend interface {
 	// Connect creates a connection of kind from the submitted form fields
 	// (secret fields are stored through Secrets, not in Config).
 	Connect(ctx context.Context, kind string, form map[string]string) (connector.Connection, error)
+	// Update changes a connection's settings in place (same id, history and
+	// secrets). Only the fields present in form change; an empty secret
+	// keeps the stored one.
+	Update(ctx context.Context, connID string, form map[string]string) (connector.Connection, error)
 	Check(ctx context.Context, connID string) ([]connector.Problem, error)
 	// ScanNow queues a run; "" means every connection.
 	ScanNow(ctx context.Context, connID string) error

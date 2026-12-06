@@ -260,6 +260,7 @@ a.row:hover { background: color-mix(in srgb, var(--muted) 55%, transparent); }
 .disclose[open] > summary::before { content: "−"; }
 .disclose > summary:hover { color: var(--foreground); }
 .disclose-body { margin-top: 12px; }
+.card-foot > .disclose-wide[open] { flex-basis: 100%; order: 1; }
 
 /* ---- callout ---- */
 .callout { border: 1px solid var(--border); border-left: 2px solid var(--foreground); border-radius: 4px; background: var(--card); padding: 12px 16px; }
