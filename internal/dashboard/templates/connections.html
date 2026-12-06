@@ -23,6 +23,21 @@
   <div class="card-foot">
     <form method="post" action="{{.CheckPath}}">{{template "csrf" $.CSRF}}<button class="btn btn-sm">Check</button></form>
     <form method="post" action="{{.ScanURL}}">{{template "csrf" $.CSRF}}<button class="btn btn-sm"{{if .Running}} disabled{{end}}>Scan now</button></form>
+    {{if .Edit}}<details class="disclose disclose-wide"><summary>Edit</summary>
+      <form class="disclose-body stack gap-3" method="post" action="{{.EditPath}}" autocomplete="off">{{template "csrf" $.CSRF}}
+        {{range .Edit}}
+        {{if .Locked}}<div class="field"><span class="label">{{.Label}} · fixed</span>{{if .Value}}<span class="mono small anywhere">{{.Value}}</span>{{end}}<span class="field-help">{{.Note}}</span></div>
+        {{else if eq .Kind "checkbox"}}<div class="field"><label class="field field-check" for="{{.ID}}"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="true"{{if eq .Value "true"}} checked{{end}}><span>{{.Label}}</span></label>{{if .Help}}<span class="field-help">{{.Help}}</span>{{end}}</div>
+        {{else}}<div class="field"><label class="label" for="{{.ID}}">{{.Label}}{{if .Required}} · required{{end}}{{if .Secret}} · secret{{end}}</label>
+          {{if .Secret}}<input class="input" type="password" id="{{.ID}}" name="{{.Name}}" autocomplete="off" spellcheck="false" placeholder="unchanged">
+          <span class="field-help">Leave empty to keep the stored value.</span>
+          {{else if eq .Kind "textarea"}}<textarea class="textarea" id="{{.ID}}" name="{{.Name}}" spellcheck="false"{{if .Required}} required{{end}}>{{.Value}}</textarea>
+          {{else}}<input class="input" type="text" id="{{.ID}}" name="{{.Name}}" value="{{.Value}}" placeholder="{{.Placeholder}}" spellcheck="false"{{if .Required}} required{{end}}>{{end}}</div>{{end}}
+        {{end}}
+        <span class="small">Saving keeps this connection's history and queues a scan with the new settings.</span>
+        <div><button class="btn btn-sm btn-primary">Save</button></div>
+      </form>
+    </details>{{end}}
     <details class="disclose ml-auto"><summary>Disconnect</summary>
       <form class="disclose-body flex items-center gap-3 wrap" method="post" action="{{.DisconnectPath}}">{{template "csrf" $.CSRF}}<input type="hidden" name="confirm" value="yes">
         <span class="small">Removes this connection, everything it found and its stored secrets. This cannot be undone.</span>

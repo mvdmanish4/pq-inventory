@@ -73,7 +73,8 @@ func Guide() connector.SetupGuide {
 		Summary: "Wi-Fi, VPN, appliances, HSMs and anything a connector cannot read: a CSV template you fill in, or a CycloneDX CBOM from another tool. Read on this machine only.",
 		Fields: []connector.Field{
 			{Name: "path", Label: "File path", Placeholder: "/path/to/inventory.csv", Required: true,
-				Help: "A CSV, YAML or CycloneDX JSON file on this machine. It is read again whenever it changes."},
+				Help:     "A CSV, YAML or CycloneDX JSON file on this machine. It is read again whenever it changes.",
+				LockedBy: "upload", LockedNote: "This is the stored copy of an uploaded file. Upload a file with the same name to replace it."},
 		},
 		Steps: []connector.SetupStep{
 			{Title: "Download a template, or use a CBOM you already have", Body: "Fill in the Wi-Fi or appliances template, one row per system and algorithm. Or export a CycloneDX CBOM (JSON) from another scanner or vendor tool."},
