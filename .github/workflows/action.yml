@@ -1,0 +1,73 @@
+name: action
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # Runs the action from this checkout, which builds pq-inventory from source.
+  source:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: scan
+        uses: ./
+        with:
+          fail-on: ""
+          upload-sarif: "false"
+          artifact-name: pq-inventory-report-${{ matrix.os }}
+      - name: Check outputs
+        shell: bash
+        env:
+          CODE: ${{ steps.scan.outputs.exit-code }}
+          REPORT: ${{ steps.scan.outputs.report }}
+          INVENTORY: ${{ steps.scan.outputs.inventory }}
+          SARIF: ${{ steps.scan.outputs.sarif }}
+        run: |
+          test "$CODE" = 0
+          test -s "$REPORT" && test -s "$INVENTORY" && test -s "$SARIF"
+      # The first scan's inventory as a baseline: nothing is new, so the gate passes.
+      - id: baseline
+        uses: ./
+        with:
+          fail-on: low
+          baseline: ${{ steps.scan.outputs.inventory }}
+          upload-sarif: "false"
+          upload-report: "false"
+      # No baseline: every finding is new, so the gate fails with exit code 3.
+      - id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          fail-on: low
+          upload-sarif: "false"
+          upload-report: "false"
+      - name: Check gate
+        shell: bash
+        env:
+          BASELINE: ${{ steps.baseline.outputs.exit-code }}
+          GATE: ${{ steps.gate.outputs.exit-code }}
+        run: test "$BASELINE" = 0 && test "$GATE" = 3
+
+  # Runs the action with a published release binary, checksum verified.
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - id: scan
+        uses: ./
+        with:
+          version: latest
+          fail-on: ""
+          upload-sarif: "false"
+          upload-report: "false"
+      - name: Check outputs
+        env:
+          CODE: ${{ steps.scan.outputs.exit-code }}
+          INVENTORY: ${{ steps.scan.outputs.inventory }}
+        run: test "$CODE" = 0 && test -s "$INVENTORY"
