@@ -157,7 +157,7 @@ All reporters read the same finding list. The terminal summary gives the verdict
 | `profiles` | Lists built-in profiles and their rules with sources. |
 | `serve` | Local dashboard and scheduler (v0.2). |
 
-Distribution: GitHub Releases binaries (built by GoReleaser in a release workflow) and `go install`. A composite GitHub Action wraps `scan` with SARIF upload.
+Distribution: GitHub Releases binaries (built by GoReleaser in a release workflow) and `go install`. A composite GitHub Action (`action.yml`) runs `scan` on the checked-out repository: it installs the release binary that matches its tag (checksum verified) or builds from source when pinned to a branch or commit, writes the verdict to the job summary, uploads SARIF to code scanning and the reports as an artifact, then applies the `--fail-on` gate. `.github/workflows/action.yml` tests it.
 
 ## Repository layout
 

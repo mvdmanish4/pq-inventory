@@ -1,24 +1,24 @@
 name: pq-inventory
-description: Inventory public-key cryptography, rank what to fix for the post-quantum migration, and gate on new findings.
+description: Inventory the public-key cryptography in your repository, rank what to fix first, and gate pull requests on new findings.
 author: mvdmanish4
 branding:
   icon: shield
   color: blue
 inputs:
-  domains:
-    description: Comma-separated hosts to probe (host, host:port, ssh://host:port).
-    required: false
-    default: ""
   repo:
-    description: Repository path to scan for crypto usage.
+    description: Repository path to scan for crypto usage and dependencies. Empty skips the repository.
     required: false
     default: "."
+  domains:
+    description: Comma-separated hosts to probe (host, host:port, ssh://host:port). Only hosts you own or are authorized to test.
+    required: false
+    default: ""
   profile:
     description: Policy profile (interim-2026-12, cnsa-2.0, nist-ir-8547) or a YAML path.
     required: false
     default: interim-2026-12
   fail-on:
-    description: Fail when a finding at or above this severity is not in the baseline (low, medium, high, critical). Empty disables the gate.
+    description: Fail when a finding at or above this severity is not in the baseline (low, medium, high, critical). Empty reports without failing.
     required: false
     default: high
   baseline:
@@ -30,58 +30,173 @@ inputs:
     required: false
     default: ""
   version:
-    description: pq-inventory version to install (a tag, or latest).
+    description: pq-inventory version to run. Empty matches the action's own tag (vX.Y.Z), or builds from source when the action is used from a branch or commit. Also accepts a tag, `latest` or `source`.
     required: false
-    default: latest
+    default: ""
   upload-sarif:
-    description: Upload results to GitHub code scanning (needs `security-events: write`).
+    description: "Upload results to GitHub code scanning (needs `security-events: write`). A failed upload warns and does not fail the job."
     required: false
     default: "true"
+  upload-report:
+    description: Upload the report files as a workflow artifact.
+    required: false
+    default: "true"
+  artifact-name:
+    description: Name of the report artifact. Set a different one for each scan when a workflow runs the action more than once.
+    required: false
+    default: pq-inventory-report
 outputs:
+  exit-code:
+    description: Exit code of the scan (0 ok, 1 error, 2 usage, 3 the gate found new findings at or above fail-on).
+    value: ${{ steps.scan.outputs.exit-code }}
+  report-dir:
+    description: Directory with the report files.
+    value: ${{ steps.scan.outputs.report-dir }}
   report:
     description: Path to report.md
     value: ${{ steps.scan.outputs.report }}
+  inventory:
+    description: Path to inventory.json (commit it as a baseline to accept current findings).
+    value: ${{ steps.scan.outputs.inventory }}
+  sarif:
+    description: Path to results.sarif
+    value: ${{ steps.scan.outputs.sarif }}
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@v6
+    - name: Pick pq-inventory version
+      id: pick
+      shell: bash
+      env:
+        PQ_VERSION: ${{ inputs.version }}
+        PQ_ACTION_REF: ${{ github.action_ref }}
+      run: |
+        v="$PQ_VERSION"
+        if [ -z "$v" ]; then
+          if [[ "$PQ_ACTION_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then v="$PQ_ACTION_REF"; else v=source; fi
+        fi
+        if [ "$v" = latest ]; then
+          url=$(curl -sSfL -o /dev/null -w '%{url_effective}' https://github.com/mvdmanish4/pq-inventory/releases/latest)
+          v="${url##*/}"
+        fi
+        echo "version=$v" >> "$GITHUB_OUTPUT"
+    - name: Set up Go (building from source)
+      if: steps.pick.outputs.version == 'source'
+      uses: actions/setup-go@v6
       with:
-        go-version: "1.27"
+        go-version-file: ${{ github.action_path }}/go.mod
         cache: false
     - name: Install pq-inventory
+      id: install
       shell: bash
-      run: go install "github.com/mvdmanish4/pq-inventory/cmd/pq-inventory@${{ inputs.version }}"
+      env:
+        PQ_VERSION: ${{ steps.pick.outputs.version }}
+        PQ_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        bin="$RUNNER_TEMP/pq-inventory-bin"
+        mkdir -p "$bin"
+        exe=pq-inventory
+        [ "$RUNNER_OS" = Windows ] && exe=pq-inventory.exe
+        if [ "$PQ_VERSION" = source ]; then
+          (cd "$PQ_ACTION_PATH" && go build -trimpath -ldflags "-s -w -X main.version=source-$(git rev-parse --short HEAD 2>/dev/null || echo unknown)" -o "$bin/$exe" ./cmd/pq-inventory)
+        else
+          case "$RUNNER_OS" in
+            Linux) os=linux ;; macOS) os=darwin ;; Windows) os=windows ;;
+            *) echo "::error::pq-inventory: unsupported runner OS $RUNNER_OS"; exit 1 ;;
+          esac
+          case "$RUNNER_ARCH" in
+            X64) arch=amd64 ;; ARM64) arch=arm64 ;;
+            *) echo "::error::pq-inventory: unsupported runner architecture $RUNNER_ARCH"; exit 1 ;;
+          esac
+          ext=tar.gz
+          [ "$os" = windows ] && ext=zip
+          asset="pq-inventory_${PQ_VERSION#v}_${os}_${arch}.${ext}"
+          base="https://github.com/mvdmanish4/pq-inventory/releases/download/$PQ_VERSION"
+          tmp="$RUNNER_TEMP/pq-inventory-dl"
+          rm -rf "$tmp" && mkdir -p "$tmp"
+          curl -sSfL --retry 3 -o "$tmp/$asset" "$base/$asset"
+          curl -sSfL --retry 3 -o "$tmp/checksums.txt" "$base/checksums.txt"
+          want=$(awk -v f="$asset" '$2 == f {print $1}' "$tmp/checksums.txt")
+          if command -v sha256sum >/dev/null; then got=$(sha256sum "$tmp/$asset" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1); fi
+          if [ -z "$want" ] || [ "$want" != "$got" ]; then
+            echo "::error::pq-inventory: checksum mismatch for $asset"; exit 1
+          fi
+          if [ "$ext" = zip ]; then unzip -oq "$tmp/$asset" "$exe" -d "$bin"; else tar -xzf "$tmp/$asset" -C "$bin" "$exe"; fi
+        fi
+        "$bin/$exe" version
+        echo "path=$bin/$exe" >> "$GITHUB_OUTPUT"
     - name: Scan
       id: scan
       shell: bash
       env:
+        PQ_BIN: ${{ steps.install.outputs.path }}
         PQ_DOMAINS: ${{ inputs.domains }}
         PQ_REPO: ${{ inputs.repo }}
         PQ_PROFILE: ${{ inputs.profile }}
         PQ_FAIL_ON: ${{ inputs.fail-on }}
         PQ_BASELINE: ${{ inputs.baseline }}
         PQ_ARGS: ${{ inputs.args }}
+        PQ_ARTIFACT: ${{ inputs.upload-report == 'true' && inputs.artifact-name || '' }}
       run: |
         set +e
-        args=(scan --out pq-report --format md,json,sarif,cbom --profile "$PQ_PROFILE")
+        out="$RUNNER_TEMP/pq-report"
+        rm -rf "$out"
+        args=(scan --out "$out" --format md,json,sarif,cbom --profile "$PQ_PROFILE")
         [ -n "$PQ_DOMAINS" ] && args+=(--domains "$PQ_DOMAINS")
         [ -n "$PQ_REPO" ] && args+=(--repo "$PQ_REPO")
         [ -n "$PQ_FAIL_ON" ] && args+=(--fail-on "$PQ_FAIL_ON")
         [ -n "$PQ_BASELINE" ] && args+=(--baseline "$PQ_BASELINE")
         # shellcheck disable=SC2206
         extra=($PQ_ARGS)
-        "$(go env GOPATH)/bin/pq-inventory" "${args[@]}" "${extra[@]}"
-        code=$?
-        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-        echo "report=pq-report/report.md" >> "$GITHUB_OUTPUT"
-        [ -f pq-report/report.md ] && cat pq-report/report.md >> "$GITHUB_STEP_SUMMARY"
+        "$PQ_BIN" "${args[@]}" "${extra[@]}" 2>&1 | tee "$RUNNER_TEMP/pq-scan.log"
+        code=${PIPESTATUS[0]}
+        {
+          echo "exit-code=$code"
+          echo "report-dir=$out"
+          echo "report=$out/report.md"
+          echo "inventory=$out/inventory.json"
+          echo "sarif=$out/results.sarif"
+          [ -f "$out/results.sarif" ] && echo "has-sarif=true"
+        } >> "$GITHUB_OUTPUT"
+
+        # Job summary: the verdict and where to start, then the gate result.
+        # The full report is too long for a summary; it goes to the artifact.
+        if [ -f "$out/report.md" ]; then
+          {
+            awk '/^## Findings by action/ {exit} {print}' "$out/report.md"
+            case "$code" in
+              0) [ -n "$PQ_FAIL_ON" ] && printf '\n**Gate passed:** no new findings at or above %s.\n' "$PQ_FAIL_ON" ;;
+              3) printf '\n**Gate failed:** new findings at or above %s.\n\n```\n' "$PQ_FAIL_ON"
+                 sed -n '/^FAIL:/,$p' "$RUNNER_TEMP/pq-scan.log"
+                 printf '```\n' ;;
+            esac
+            [ -n "$PQ_ARTIFACT" ] && printf '\nThe full report, inventory.json, SARIF and CBOM are in the `%s` artifact. Commit inventory.json and pass it as `baseline` to accept today'"'"'s findings.\n' "$PQ_ARTIFACT"
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
         exit 0
-    - name: Upload SARIF
-      if: inputs.upload-sarif == 'true' && hashFiles('pq-report/results.sarif') != ''
-      uses: github/codeql-action/upload-sarif@v3
+    - name: Upload SARIF to code scanning
+      if: inputs.upload-sarif == 'true' && steps.scan.outputs.has-sarif == 'true'
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@v4
       with:
-        sarif_file: pq-report/results.sarif
+        sarif_file: ${{ steps.scan.outputs.sarif }}
         category: pq-inventory
+    - name: Upload report artifact
+      if: inputs.upload-report == 'true' && steps.scan.outputs.report-dir != ''
+      uses: actions/upload-artifact@v6
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.scan.outputs.report-dir }}
+        if-no-files-found: ignore
     - name: Gate
       shell: bash
-      run: exit "${{ steps.scan.outputs.exit_code }}"
+      env:
+        PQ_CODE: ${{ steps.scan.outputs.exit-code }}
+        PQ_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        case "$PQ_CODE" in
+          0) exit 0 ;;
+          3) echo "::error::pq-inventory: new findings at or above $PQ_FAIL_ON. See the job summary, or commit inventory.json as a baseline to accept them."; exit 3 ;;
+          *) echo "::error::pq-inventory: scan failed with exit code $PQ_CODE"; exit "$PQ_CODE" ;;
+        esac

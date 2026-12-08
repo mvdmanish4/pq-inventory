@@ -113,6 +113,47 @@ pq-inventory profiles   # profiles, rules and their sources
 pq-inventory doctor     # which collectors have the credentials they need
 ```
 
+## Use it as a GitHub Action
+
+Add pq-inventory to any repository's workflow. It scans the checked-out code and its dependencies, writes the verdict and where to start to the job summary, sends findings to code scanning, uploads the full report as an artifact, and fails the job on new findings at or above `fail-on`.
+
+```yaml
+# .github/workflows/pq-inventory.yml
+name: pq-inventory
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  security-events: write   # for code scanning; drop it and set upload-sarif: false if you do not use it
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: mvdmanish4/pq-inventory@v0.2.3
+        with:
+          fail-on: high
+```
+
+To accept what is there today and fail only on new findings, download `inventory.json` from the `pq-inventory-report` artifact, commit it (for example as `pq-baseline.json`) and add `baseline: pq-baseline.json`. To report without failing, set `fail-on: ""`. A `pq-inventory.yaml` in the repository is read too.
+
+| Input | Default | What it does |
+|---|---|---|
+| `repo` | `.` | Path to scan. Empty skips the repository |
+| `domains` | | Hosts to probe as well, comma-separated. Only hosts you own or are authorized to test |
+| `profile` | `interim-2026-12` | Policy profile or a YAML path |
+| `fail-on` | `high` | Fail on new findings at or above `low`, `medium`, `high` or `critical`. Empty never fails |
+| `baseline` | | A committed `inventory.json` whose findings do not fail the job |
+| `upload-sarif` | `true` | Send findings to code scanning. A failed upload only warns |
+| `upload-report` | `true` | Upload the report files as an artifact |
+| `artifact-name` | `pq-inventory-report` | Name of that artifact; change it when one workflow scans more than once |
+| `version` | the action's tag | Release to run: a tag, `latest`, or `source` to build from the action's code |
+| `args` | | Extra flags for `pq-inventory scan` |
+
+Outputs: `exit-code`, `report-dir`, `report`, `inventory` and `sarif`. When the action is pinned to a release tag it downloads that release's binary and checks it against `checksums.txt`; pinned to a branch or commit, it builds from source. It runs on Linux, macOS and Windows runners, x64 and ARM64.
+
 ## Profiles
 
 | Profile | Use it for |
